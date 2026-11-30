@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { expectVisible, showPhaseLabel } from '../visual-assert';
+import { LoginPage } from '../../pages/LoginPage';
+import { DashboardPage } from '../../pages/DashboardPage';
 
 test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculados', async ({ page }, testInfo) => {
   const shop = { id: '00000000-0000-4000-8000-000000000001', nombre: 'Taller de demostración' };
@@ -45,7 +47,10 @@ test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculado
       return route.abort();
     }
     const rows: Record<string, unknown[]> = {
-      taller_members: [{ role: 'owner', talleres: shop }],
+      taller_members: [
+        { role: 'owner', talleres: shop },
+        { role: 'owner', talleres: { ...shop, id: '00000000-0000-4000-8000-000000000003', nombre: 'Otro taller de demostración' } },
+      ],
       clientes: [{ id: 'cliente-demo', nombre: 'Ayuntamiento de Prueba', telefono: '' }],
       vehiculos: [{ id: 'vehiculo-demo', cliente_id: 'cliente-demo', marca: 'Demo', modelo: 'Camión', anio: '2026', placa: 'DEMO' }],
       trabajos: jobs, facturas: invoices,
@@ -56,7 +61,11 @@ test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculado
   await page.locator('input[type=email]').fill(user.email);
   await page.locator('input[type=password]').fill('synthetic-demo-only');
   await page.locator('button[type=submit]').click();
-  await page.locator('nav button').filter({ hasText: 'Por Cobrar' }).click();
+  await expect(page.getByRole('heading', { name: 'Selecciona tu Taller', exact: true })).toBeVisible();
+  await new LoginPage(page).waitForDashboardReady();
+  await expect(page.getByRole('heading', { name: 'Selecciona tu Taller', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('taller_id'))).toMatch(/^00000000-0000-4000-8000-00000000000[13]$/);
+  await new DashboardPage(page).navigateToModule('cuentas');
   await showPhaseLabel(page, 'Por cobrar → cliente → reporte: conservar modo general');
   await page.getByPlaceholder('Nombre del cliente...').fill('Ayuntamiento de Prueba');
   await page.getByRole('button', { name: /Ayuntamiento de Prueba.*Debe/ }).click();
