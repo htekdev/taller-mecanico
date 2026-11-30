@@ -62,100 +62,39 @@ export class LoginPage extends BasePage {
     await this.page.goto('/login');
     await this.page.waitForLoadState('domcontentloaded');
 
-    // Check if we're already logged in (redirected to dashboard or setup)
-    const navButton = this.page.locator('nav button').first();
-    const emailField = this.emailInput;
-    const setupPage = this.page.locator('text=/Crear.*Taller|Crear nuevo taller|Setup/i').first();
-
-    // Race: login form OR dashboard OR setup page
-    const firstVisible = await Promise.race([
-      emailField.waitFor({ state: 'visible', timeout: 30_000 }).then(() => 'login' as const),
-      navButton.waitFor({ state: 'visible', timeout: 30_000 }).then(() => 'dashboard' as const),
-      setupPage.waitFor({ state: 'visible', timeout: 30_000 }).then(() => 'setup' as const),
-    ]).catch(() => 'timeout' as const);
-
-    if (firstVisible === 'dashboard') {
-      // Nav is visible but data may still be loading — wait for positive app-ready signal
-      await this.page.locator('[data-testid="app-content-loaded"]')
-        .waitFor({ state: 'visible', timeout: 150_000 }).catch(() => {});
-      return; // Already logged in with taller
-    }
-
-    if (firstVisible === 'setup') {
-      // User logged in but no taller — create one
-      await this.handleSetupPage();
-      return;
-    }
-
-    if (firstVisible === 'timeout') {
-      await this.page.goto('/');
-      await this.page.waitForLoadState('domcontentloaded');
-      await navButton.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
-      return;
-    }
-
-    // On login page — fill and submit
-    await this.login(email, password);
-
-    // After login, might go to dashboard OR setup
-    const postLogin = await Promise.race([
-      navButton.waitFor({ state: 'visible', timeout: 20_000 }).then(() => 'dashboard' as const),
-      setupPage.waitFor({ state: 'visible', timeout: 20_000 }).then(() => 'setup' as const),
-    ]).catch(() => 'timeout' as const);
-
-    if (postLogin === 'setup') {
-      await this.handleSetupPage();
-    } else {
-      // On dashboard — wait for positive app-ready signal (avoids overlay race condition)
-      await this.page.locator('[data-testid="app-content-loaded"]')
-        .waitFor({ state: 'visible', timeout: 150_000 }).catch(() => {});
-    }
+    // Wait for a positive state, not the first rejected wait in a Promise.race.
+    // The setup heading remains discoverable even with many workshop cards.
+    await this.emailInput
+      .or(this.page.getByRole('heading', { name: 'Selecciona tu Taller', exact: true }))
+      .or(this.page.locator('[data-testid="app-content-loaded"]'))
+      .first().waitFor({ state: 'visible', timeout: 30_000 });
+    if (await this.emailInput.isVisible()) await this.login(email, password);
+    await this.waitForDashboardReady();
   }
 
-  /** Handle the /setup page — create a taller or select existing one. */
+  /** Select an existing workshop if required and prove its data loaded before navigation. */
+  async waitForDashboardReady() {
+    const ready = this.page.locator('[data-testid="app-content-loaded"]');
+    const setup = this.page.getByRole('heading', { name: 'Selecciona tu Taller', exact: true });
+    await ready.or(setup).first().waitFor({ state: 'visible', timeout: 150_000 });
+    if (await setup.isVisible()) await this.handleSetupPage();
+    // Never return success after a failed selection or data-load wait.
+    await ready.waitFor({ state: 'visible', timeout: 150_000 });
+    await this.page.locator('nav').waitFor({ state: 'visible', timeout: 45_000 });
+  }
+
+  /** Select a provisioned workshop; a transient empty list never authorizes creation. */
   private async handleSetupPage() {
-    await this.page.waitForTimeout(2000); // Let invite check complete
-
-    // If there are existing talleres to select, click the first one.
-    // Use class-based selector — emoji text matching (🔧) is unreliable in Playwright.
-    // Taller card buttons have class "w-full flex items-center" and contain the taller name.
-    // The "+ Crear nuevo taller" button has "Crear nuevo" text — exclude it.
+    // Match actual existing-workshop cards, not the create/submit buttons.
     const tallerButton = this.page.locator('button.w-full').filter({
-      hasNot: this.page.locator('text=/Crear nuevo/i'),
+      has: this.page.locator('div.font-semibold'),
     }).first();
-
-    if (await tallerButton.isVisible({ timeout: 10_000 }).catch(() => false)) {
+    const ready = this.page.locator('[data-testid="app-content-loaded"]');
+    // Memberships load independently of /setup's invite check. Its create form
+    // can appear before cards arrive, or auto-selection can finish meanwhile.
+    await tallerButton.or(ready).first().waitFor({ state: 'visible', timeout: 30_000 });
+    if (await tallerButton.isVisible()) {
       await tallerButton.click();
-      // Wait for nav to appear — if it doesn't, navigate directly to root
-      const navAppeared = await this.page.locator('nav button').first()
-        .waitFor({ state: 'visible', timeout: 45_000 })
-        .then(() => true).catch(() => false);
-      if (!navAppeared) {
-        // Fallback: try navigating directly
-        await this.page.goto('/');
-        await this.page.locator('nav button').first()
-          .waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
-      }
-      return;
-    }
-
-    // Otherwise create a new taller
-    // Click "+ Crear nuevo taller" if needed
-    const crearNuevoBtn = this.page.locator('button:has-text("Crear nuevo taller")');
-    if (await crearNuevoBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await crearNuevoBtn.click();
-      await this.page.waitForTimeout(500);
-    }
-
-    // Fill the nombre input and submit
-    const nombreInput = this.page.locator('input[placeholder*="nombre" i], input[type="text"]').first();
-    if (await nombreInput.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await nombreInput.fill('Taller E2E Test');
-      const submitBtn = this.page.getByRole('button', { name: /crear taller/i });
-      if (await submitBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-        await submitBtn.click();
-        await this.page.locator('nav button').first().waitFor({ state: 'visible', timeout: 30_000 }).catch(() => {});
-      }
     }
   }
 

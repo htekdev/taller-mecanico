@@ -1,4 +1,4 @@
-import { test, expect } from '../../fixtures';
+import { test, expect } from '../../fixtures/inventory-picker';
 import { showPhaseLabel } from '../visual-assert';
 
 /**
@@ -73,6 +73,7 @@ test.describe('BuscadorRefacciones — full-screen searchable parts picker', () 
     const todasPill = modal.getByRole('button', { name: 'Todas' });
     // "Todas" pill renders if there are categories
     const hasCategoryPills = await todasPill.isVisible().catch(() => false);
+    expect(hasCategoryPills, 'The isolated fixture includes two categories').toBe(true);
     // This is an informational check — categories may be absent if no inventory data
     if (hasCategoryPills) {
       await expect(todasPill).toBeVisible();
@@ -82,6 +83,7 @@ test.describe('BuscadorRefacciones — full-screen searchable parts picker', () 
     await showPhaseLabel(page, '➕ Phase 6: Add a part');
     const allCards = modal.locator('.border.rounded-xl').filter({ hasText: /\$/ });
     const cardCount = await allCards.count();
+    expect(cardCount, 'Both fixture parts must be available; never skip the add flow').toBe(2);
 
     if (cardCount > 0) {
       // Click the first card to expand it
@@ -95,6 +97,7 @@ test.describe('BuscadorRefacciones — full-screen searchable parts picker', () 
       const agregarBtn    = firstCard.getByRole('button', { name: /^\+ Agregar$/i });
 
       const expandedVisible = await cantidadInput.isVisible({ timeout: 3_000 }).catch(() => false);
+      expect(expandedVisible, 'The fixture part must expand').toBe(true);
       if (expandedVisible) {
         await expect(agregarBtn).toBeVisible();
         await agregarBtn.click();

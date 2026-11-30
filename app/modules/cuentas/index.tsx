@@ -14,6 +14,7 @@ import {
   type FiltroCuenta,
 } from '@/app/lib/utils';
 import { generarComprobantePago } from '@/app/lib/pdf-comprobante';
+import { seleccionarReporteSaldo, type AlcanceReporteSaldo } from '@/app/lib/reportes-cobranza';
 
 // ─── PDF helpers ─────────────────────────────────────────────────────────────
 
@@ -38,6 +39,7 @@ async function generarPDFReporte(
   facturas: Factura[],
   trabajos: Trabajo[],
   vehiculos: Vehiculo[],
+  alcance: AlcanceReporteSaldo,
 ): Promise<void> {
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
@@ -80,6 +82,9 @@ async function generarPDFReporte(
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MID);
   doc.text(fechaHoy, ml + cw, y + 4, { align: 'right' });
   y += 10;
+  doc.setFontSize(8);
+  doc.text(alcance === 'facturas' ? 'Solo facturas con saldo pendiente' : 'Facturas y trabajos sin factura con saldo pendiente', ml, y);
+  y += 5;
 
   // ═══ CLIENT BLOCK ═════════════════════════════════════════════════════════
   doc.setFillColor(...XLIGHT);
@@ -103,8 +108,12 @@ async function generarPDFReporte(
 
   // ═══ TABLE HELPERS ════════════════════════════════════════════════════════
   const rh = 6;
+  type Columna = { label: string; w: number; align?: 'left' | 'right' | 'center' };
+  let columnas: Columna[] = [];
 
-  const thead = (cols: { label: string; w: number; align?: 'left' | 'right' | 'center' }[]) => {
+  const thead = (cols: Columna[]) => {
+    columnas = cols;
+    if (y + rh * 2 > 254) { doc.addPage(); y = 18; }
     doc.setFillColor(...DARK); doc.rect(ml, y, cw, rh, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(...WHITE);
     let x = ml;
@@ -118,6 +127,7 @@ async function generarPDFReporte(
   };
 
   const trow = (cells: { text: string; w: number; align?: 'left' | 'right' | 'center'; bold?: boolean }[], idx: number) => {
+    if (y + rh > 254) { doc.addPage(); y = 18; thead(columnas); }
     if (idx % 2 === 1) { doc.setFillColor(...XLIGHT); doc.rect(ml, y, cw, rh, 'F'); }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...DARK);
     let x = ml;
@@ -143,7 +153,8 @@ async function generarPDFReporte(
   };
 
   // ═══ FACTURAS ═════════════════════════════════════════════════════════════
-  const facsPend  = facturas.filter(f => getEstadoPagoFactura(f) !== 'pagado');
+  const seleccion = seleccionarReporteSaldo(facturas, trabajos, alcance);
+  const facsPend = seleccion.facturas;
   const showFacs  = facsPend.length > 0;
 
   if (showFacs) {
@@ -176,7 +187,7 @@ async function generarPDFReporte(
 
   // ═══ TRABAJOS SIN FACTURA ═════════════════════════════════════════════════
   // trabajos ya viene pre-filtrado (solo completados) — notas completadas incluidas
-  const trabsPend = trabajos.filter(t => getEstadoPago(t) !== 'pagado');
+  const trabsPend = seleccion.trabajos;
   if (trabsPend.length > 0) {
     sectionLabel('Servicios sin factura');
     // cw ≈ 179.9mm — dar espacio justo a columnas de dinero (antes wSal era solo 5.9mm)
@@ -205,8 +216,8 @@ async function generarPDFReporte(
   }
 
   // ═══ SALDO TOTAL ══════════════════════════════════════════════════════════
-  const totalPend = facsPend.reduce((s, f) => s + getSaldoFactura(f), 0)
-    + trabsPend.reduce((s, t) => s + getSaldo(t), 0);
+  const totalPend = seleccion.totalPendiente;
+  if (y + 55 > 260) { doc.addPage(); y = 18; }
 
   y += 2;
   // Summary lines — right-aligned, clean
@@ -261,12 +272,12 @@ function ReporteCliente({
   const reporteRef = useRef<HTMLDivElement>(null);
   const [generandoPDF, setGenerandoPDF] = useState(false);
   const [errorPDF, setErrorPDF] = useState<string | null>(null);
+  const [alcance, setAlcance] = useState<AlcanceReporteSaldo>('todos');
 
-  const facsPend = facturas.filter(f => getEstadoPagoFactura(f) !== 'pagado');
-  // trabajos ya viene filtrado (solo completados, desde legacyPorCliente) — notas incluidas
-  const trabsPend = trabajos.filter(t => getEstadoPago(t) !== 'pagado');
-  const totalPendiente = facsPend.reduce((s, f) => s + getSaldoFactura(f), 0)
-    + trabsPend.reduce((s, t) => s + getSaldo(t), 0);
+  const seleccion = seleccionarReporteSaldo(facturas, trabajos, alcance);
+  const facsPend = seleccion.facturas;
+  const trabsPend = seleccion.trabajos;
+  const totalPendiente = seleccion.totalPendiente;
 
   const handleImprimir = () => {
     const win = window.open('', '_blank');
@@ -308,22 +319,23 @@ function ReporteCliente({
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl my-4">
+      <div role="dialog" aria-modal="true" aria-labelledby="reporte-saldo-titulo" className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl my-4">
         {/* Modal header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+        <div className="flex flex-wrap gap-3 items-center justify-between px-6 py-4 border-b border-slate-200">
           <div>
-            <h2 className="text-lg font-bold text-slate-800">📄 Reporte de Saldo</h2>
+            <h2 id="reporte-saldo-titulo" className="text-lg font-bold text-slate-800">📄 Reporte de Saldo</h2>
             <p className="text-sm text-slate-500">{cliente.nombre}</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Btn
               variant="success"
               size="sm"
+              className="min-h-11"
               disabled={generandoPDF}
               onClick={async () => {
                 setGenerandoPDF(true);
                 setErrorPDF(null);
-                try { await generarPDFReporte(cliente, facturas, trabajos, vehiculos); }
+                try { await generarPDFReporte(cliente, facsPend, trabsPend, vehiculos, alcance); }
                 catch (err) {
                   console.error('[cuentas] generarPDFReporte error:', err);
                   setErrorPDF('⚠️ No se pudo generar el PDF. Verifica tu conexión e intenta de nuevo.');
@@ -333,8 +345,8 @@ function ReporteCliente({
             >
               {generandoPDF ? '⏳ Generando...' : '⬇️ Descargar PDF'}
             </Btn>
-            <Btn variant="primary" size="sm" onClick={handleImprimir}>🖨️ Imprimir</Btn>
-            <Btn variant="ghost" size="sm" onClick={onCerrar}>✕</Btn>
+            <Btn variant="primary" size="sm" className="min-h-11" onClick={handleImprimir}>🖨️ Imprimir</Btn>
+            <Btn variant="ghost" size="sm" className="min-h-11" onClick={onCerrar}>Cerrar reporte</Btn>
           </div>
           {errorPDF && (
             <div role="alert" className="mx-6 mt-3 px-4 py-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-700">
@@ -343,9 +355,18 @@ function ReporteCliente({
           )}
         </div>
 
+        <div className="px-6 pt-4">
+          <label htmlFor="alcance-reporte-saldo" className="block text-sm font-semibold text-slate-700 mb-1">Incluir en el reporte</label>
+          <Select id="alcance-reporte-saldo" className="min-h-11" value={alcance} onChange={e => setAlcance(e.target.value as AlcanceReporteSaldo)} disabled={generandoPDF}>
+            <option value="todos">Facturas y trabajos sin factura</option>
+            <option value="facturas">Solo facturas con saldo pendiente</option>
+          </Select>
+        </div>
+
         {/* Printable content */}
-        <div ref={reporteRef} className="px-6 py-5">
+        <div ref={reporteRef} className="px-6 py-5 overflow-x-auto print:overflow-visible">
           <h1 className="text-xl font-black text-slate-800 mb-1">Estado de Cuenta</h1>
+          <p className="text-sm font-semibold text-slate-600">{alcance === 'facturas' ? 'Solo facturas con saldo pendiente' : 'Facturas y trabajos sin factura con saldo pendiente'}</p>
           <p className="text-sm text-slate-500 mb-6">
             Cliente: <strong>{cliente.nombre}</strong>
             {cliente.telefono && <> · Tel: {cliente.telefono}</>}
@@ -428,7 +449,7 @@ function ReporteCliente({
           {facsPend.length === 0 && trabsPend.length === 0 && (
             <div className="text-center py-8 text-slate-400">
               <div className="text-3xl mb-2">✅</div>
-              <p className="font-medium text-slate-500">Este cliente no tiene saldos pendientes</p>
+              <p className="font-medium text-slate-500">{alcance === 'facturas' ? 'Este cliente no tiene facturas con saldo pendiente' : 'Este cliente no tiene saldos pendientes'}</p>
             </div>
           )}
 
@@ -1067,7 +1088,7 @@ export function VistaCuentas({
           {clienteSeleccionado && filtroMes === 'todos' && <button type="button" onClick={limpiarFiltroCliente} className="mt-2 text-indigo-600 font-semibold hover:underline text-sm">Ver todos los clientes →</button>}
         </div>
       )}
-    
+
     {errorComprobante && (
     <div role="alert" aria-live="assertive"
       className="fixed bottom-4 left-4 right-4 z-50 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg px-4 py-3 shadow-lg text-sm font-medium">

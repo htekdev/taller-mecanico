@@ -13,6 +13,7 @@ import { isCompatible as isCompatibleUtil } from './utils/compatibilidad';
 import { DEPTOS_KEY, DEFAULT_DEPTOS } from '@/app/lib/departamentos-constants';
 import { generarComprobantePago } from '@/app/lib/pdf-comprobante';
 import { readDraft, writeDraft, clearDraft } from '@/app/lib/form-draft';
+import { ErrorReporteCobranza, seleccionarReporteAyuntamiento, type FiltroAyuntamiento } from '@/app/lib/reportes-cobranza';
 
 // Draft key for new-trabajo form state (no tallerId prop available — device-scoped is fine for single-tenant)
 const TRABAJO_DRAFT_KEY = 'taller_draft_trabajo_v1';
@@ -79,13 +80,13 @@ async function loadLogoBase64Aya(): Promise<string | null> {
   } catch { return null; }
 }
 
-type FiltroAyuntamiento = 'sin_tft' | 'con_tft_sin_pago' | 'facturadas' | 'todos';
-
-async function generarPDFAyuntamiento(
+export async function generarPDFAyuntamiento(
   trabajos: Trabajo[],
   vehiculos: Vehiculo[],
   filtro: FiltroAyuntamiento,
+  facturas: Factura[],
 ): Promise<void> {
+  const filas = seleccionarReporteAyuntamiento(trabajos, facturas, filtro);
   const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' });
 
@@ -112,15 +113,6 @@ async function generarPDFAyuntamiento(
     facturadas:       'facturadas',
     todos:            'todos',
   };
-
-  const trabajosAyu = trabajos.filter(t => {
-    if (t.folioFiscal === '__CANCELADA__') return false;
-    if (t.tipoCliente !== 'ayuntamiento') return false;
-    if (filtro === 'sin_tft')          return (t.tftEstado ?? 'sin_tft') === 'sin_tft' && t.estado === 'completado';
-    if (filtro === 'con_tft_sin_pago') return (t.tftEstado ?? 'sin_tft') === 'con_tft' && getMontoPagado(t) < t.total;
-    if (filtro === 'facturadas')       return t.estadoFacturacion === 'facturado';
-    return true;
-  });
 
   let y = 15;
 
@@ -160,41 +152,47 @@ async function generarPDFAyuntamiento(
   // ═══ TABLE ══════════════════════════════════════════════════════════════════
   const rh = 6;
   // cw ≈ 243.4mm landscape letter
-  const wOrden = 30, wInv = 24, wVeh = 52, wDepto = 58, wDesc = 44, wTotal = 28, wTft = cw - 30 - 24 - 52 - 58 - 44 - 28;
+  const wOrden = 18, wInv = 17, wVeh = 27, wDepto = 25, wDesc = 30, wFactura = 23, wTft = 20;
+  const wTotal = 22, wPagado = 22, wSaldo = 22, wEstado = cw - 226;
 
   // thead
-  doc.setFillColor(...DARK); doc.rect(ml, y, cw, rh, 'F');
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(...WHITE);
   const colDefs = [
-    { label: 'ORDEN SERVICIO', w: wOrden, align: 'left'   as const },
+    { label: 'ORDEN',         w: wOrden, align: 'left'   as const },
     { label: 'INVENTARIO',     w: wInv,   align: 'left'   as const },
     { label: 'UNIDAD',         w: wVeh,   align: 'left'   as const },
     { label: 'DEPARTAMENTO',   w: wDepto, align: 'left'   as const },
     { label: 'DESCRIPCIÓN',    w: wDesc,  align: 'left'   as const },
+    { label: 'FACTURA',        w: wFactura, align: 'left' as const },
+    { label: 'TFT',            w: wTft,   align: 'center' as const },
     { label: 'TOTAL',          w: wTotal, align: 'right'  as const },
-    { label: 'ESTADO TFT',     w: wTft,   align: 'center' as const },
+    { label: 'ABONADO',        w: wPagado, align: 'right' as const },
+    { label: 'SALDO',          w: wSaldo, align: 'right' as const },
+    { label: 'ESTADO',         w: wEstado, align: 'center' as const },
   ];
-  let xh = ml;
-  colDefs.forEach(c => {
-    const tx = c.align === 'right' ? xh + c.w - 2.5 : c.align === 'center' ? xh + c.w / 2 : xh + 2.5;
-    doc.text(c.label, tx, y + 4, { align: c.align });
-    xh += c.w;
-  });
-  doc.setTextColor(...DARK);
-  y += rh;
+  const encabezado = () => {
+    doc.setFillColor(...DARK); doc.rect(ml, y, cw, rh, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(6); doc.setTextColor(...WHITE);
+    let xh = ml;
+    colDefs.forEach(c => {
+      const tx = c.align === 'right' ? xh + c.w - 2 : c.align === 'center' ? xh + c.w / 2 : xh + 2;
+      doc.text(c.label, tx, y + 4, { align: c.align });
+      xh += c.w;
+    });
+    y += rh;
+  };
+  encabezado();
 
   // rows
   let totalSum = 0;
   let pagadoSum = 0;
-  trabajosAyu.forEach((t, i) => {
+  filas.forEach((fila, i) => {
+    const t = fila.trabajo;
     const veh = vehiculos.find(v => v.id === t.vehiculoId);
     const vLabel = veh ? [veh.anio, veh.marca, veh.modelo].filter(Boolean).join(' ') : '—';
     const tftLabel = (t.tftEstado ?? 'sin_tft') === 'con_tft' ? `TFT-${t.tftNumero ?? '?'}` : 'Sin TFT';
-    const pagado = getMontoPagado(t);
-    totalSum += t.total;
-    pagadoSum += pagado;
+    totalSum += fila.total;
+    pagadoSum += fila.pagado;
 
-    if (i % 2 === 1) { doc.setFillColor(...XLIGHT); doc.rect(ml, y, cw, rh, 'F'); }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...DARK);
 
     const rowCells = [
@@ -203,29 +201,49 @@ async function generarPDFAyuntamiento(
       { text: vLabel,                    w: wVeh,   align: 'left'   as const },
       { text: t.departamento     ?? '—', w: wDepto, align: 'left'   as const },
       { text: t.descripcion,             w: wDesc,  align: 'left'   as const },
-      { text: '$' + fmtPesoA(t.total),   w: wTotal, align: 'right'  as const },
+      { text: fila.factura?.numeroFactura ?? 'Sin factura', w: wFactura, align: 'left' as const },
       { text: tftLabel,                  w: wTft,   align: 'center' as const },
+      { text: '$' + fmtPesoA(fila.total), w: wTotal, align: 'right' as const },
+      { text: '$' + fmtPesoA(fila.pagado), w: wPagado, align: 'right' as const },
+      { text: '$' + fmtPesoA(fila.saldo), w: wSaldo, align: 'right' as const },
+      { text: fila.estado === 'parcial' ? 'Parcial' : fila.estado === 'pagado' ? 'Pagado' : 'Pendiente', w: wEstado, align: 'center' as const },
     ];
-    let xr = ml;
-    rowCells.forEach(c => {
-      const tx = c.align === 'right' ? xr + c.w - 2.5 : c.align === 'center' ? xr + c.w / 2 : xr + 2.5;
-      const txt = (doc.splitTextToSize(c.text, c.w - 4))[0] ?? '';
-      doc.text(txt, tx, y + 4, { align: c.align });
-      xr += c.w;
-    });
-    doc.setDrawColor(...LIGHT); doc.setLineWidth(0.2); doc.line(ml, y + rh, ml + cw, y + rh);
-    y += rh;
+    const lineas = rowCells.map(c => doc.splitTextToSize(c.text, c.w - 4) as string[]);
+    const maxLineas = Math.max(1, ...lineas.map(lines => lines.length));
+    const rowHeight = Math.max(rh, maxLineas * 3.2 + 3);
+    const nuevaPagina = () => {
+      doc.addPage(); y = 16; encabezado();
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...DARK);
+    };
+    if (rowHeight <= 168 && y + rowHeight > 190) nuevaPagina();
+    for (let offset = 0; offset < maxLineas;) {
+      if (190 - y < 6.2) nuevaPagina();
+      const cantidad = Math.min(maxLineas - offset, Math.floor((190 - y - 3) / 3.2));
+      const alto = Math.max(rh, cantidad * 3.2 + 3);
+      if (i % 2 === 1) { doc.setFillColor(...XLIGHT); doc.rect(ml, y, cw, alto, 'F'); }
+      let xr = ml;
+      rowCells.forEach((c, index) => {
+        const tx = c.align === 'right' ? xr + c.w - 2.5 : c.align === 'center' ? xr + c.w / 2 : xr + 2.5;
+        const fragmento = lineas[index].slice(offset, offset + cantidad);
+        if (fragmento.length) doc.text(fragmento, tx, y + 4, { align: c.align, lineHeightFactor: 1.2 });
+        xr += c.w;
+      });
+      doc.setDrawColor(...LIGHT); doc.setLineWidth(0.2); doc.line(ml, y + alto, ml + cw, y + alto);
+      y += alto;
+      offset += cantidad;
+    }
   });
 
-  if (trabajosAyu.length === 0) {
+  if (filas.length === 0) {
     doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(...MID);
     doc.text('Sin resultados para este filtro.', ml + 2.5, y + 4);
     y += rh;
   }
 
   // ═══ SUMMARY ══════════════════════════════════════════════════════════════
+  if (y + 60 > 198) { doc.addPage(); y = 16; }
   y += 4;
-  const pendienteSum = Math.max(0, totalSum - pagadoSum);
+  const pendienteSum = filas.reduce((s, fila) => s + fila.saldo, 0);
   const sumX = ml + cw - 90;
   doc.setDrawColor(...LIGHT); doc.setLineWidth(0.3); doc.line(sumX, y, ml + cw, y);
   y += 4;
@@ -239,7 +257,7 @@ async function generarPDFAyuntamiento(
     y += 5.5;
   };
 
-  sumRow(`Trabajos incluidos: ${trabajosAyu.length}`, '');
+  sumRow(`Documentos incluidos: ${filas.length}`, '');
   sumRow('Total importe:', '$' + fmtPesoA(totalSum));
   sumRow('Total abonado:', '$' + fmtPesoA(pagadoSum));
 
@@ -421,6 +439,8 @@ export function VistaTrabajo({
   // Save state — prevents double-submit and keeps form data if save fails
   const [guardandoForm, setGuardandoForm] = useState(false);
   const [errorGuardado, setErrorGuardado] = useState<string | null>(null);
+  const [generandoReporte, setGenerandoReporte] = useState(false);
+  const [errorReporte, setErrorReporte] = useState<string | null>(null);
 
   // ── Servicios externos ──────────────────────────────────────
   const [showExtForm, setShowExtForm]       = useState(false);
@@ -1552,12 +1572,24 @@ export function VistaTrabajo({
                   <button
                     key={filtro}
                     type="button"
-                    onClick={() => generarPDFAyuntamiento(trabajos, vehiculos, filtro)}
-                    className="text-xs font-semibold text-slate-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 px-3 py-1.5 rounded-lg transition-all flex items-center gap-1"
+                    disabled={generandoReporte}
+                    onClick={async () => {
+                      setGenerandoReporte(true);
+                      setErrorReporte(null);
+                      try { await generarPDFAyuntamiento(trabajos, vehiculos, filtro, facturas); }
+                      catch (error) {
+                        console.error('[trabajos] generarPDFAyuntamiento:', error);
+                        setErrorReporte(error instanceof ErrorReporteCobranza ? error.message
+                          : 'No se pudo generar el reporte. Verifica tu conexión, actualiza la página e intenta de nuevo.');
+                      }
+                      finally { setGenerandoReporte(false); }
+                    }}
+                    className="min-h-11 text-xs font-semibold text-slate-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 disabled:opacity-50"
                   >
                     📄 {label}
                   </button>
                 ))}
+                {errorReporte && <p role="alert" className="w-full text-sm text-rose-700">{errorReporte}</p>}
               </div>
             )}
           </div>
