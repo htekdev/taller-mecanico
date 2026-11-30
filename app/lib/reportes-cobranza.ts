@@ -4,6 +4,9 @@ import { getMontoPagado, getMontoPagadoFactura, getSaldo, getSaldoFactura } from
 export type FiltroAyuntamiento = 'sin_tft' | 'con_tft_sin_pago' | 'facturadas' | 'todos';
 export type AlcanceReporteSaldo = 'todos' | 'facturas';
 
+/** Safe Spanish validation messages that may be displayed in the report UI. */
+export class ErrorReporteCobranza extends Error {}
+
 const centavos = (monto: number) => Math.round(monto * 100) / 100;
 const unicos = <T extends { id: string }>(registros: T[]): T[] =>
   [...new Map(registros.map(registro => [registro.id, registro])).values()];
@@ -57,12 +60,12 @@ export function seleccionarReporteAyuntamiento(
     if (filtro === 'con_tft_sin_pago' && trabajo.tftEstado !== 'con_tft') continue;
     if (filtro === 'facturadas' && trabajo.estadoFacturacion !== 'facturado') continue;
 
+    if (trabajo.facturaId && !documentos.some(f => f.id === trabajo.facturaId)) {
+      throw new ErrorReporteCobranza('No se encontró una factura vinculada. Actualiza los datos antes de generar el reporte.');
+    }
     const vinculadas = documentos.filter(f => f.trabajoId === trabajo.id || f.id === trabajo.facturaId);
     if (vinculadas.some(f => f.clienteId !== trabajo.clienteId || (f.trabajoId && f.trabajoId !== trabajo.id))) {
-      throw new Error('Hay una factura con vínculos inconsistentes. No se generó el reporte para evitar un saldo incorrecto.');
-    }
-    if (!vinculadas.length && trabajo.facturaId) {
-      throw new Error('No se encontró una factura vinculada. Actualiza los datos antes de generar el reporte.');
+      throw new ErrorReporteCobranza('Hay una factura con vínculos inconsistentes. No se generó el reporte para evitar un saldo incorrecto.');
     }
     // Historical cancelled invoices must not turn into unbilled debt again.
     const activas = vinculadas.filter(f => f.notas !== 'CANCELADA');

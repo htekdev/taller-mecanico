@@ -58,4 +58,16 @@ describe('PDF Ayuntamiento — documento real y saldos por factura', () => {
       { ...mockTrabajo, tipoCliente: 'ayuntamiento', tftEstado: 'con_tft', facturaId: 'missing' },
     ], [], 'con_tft_sin_pago', [])).rejects.toThrow('No se encontró una factura vinculada');
   });
+
+  it.each(['pendiente', 'pagada', 'cancelada'])('no descarga PDF incompleto con vínculo faltante e historia %s', async estado => {
+    await expect(generarPDFAyuntamiento([
+      { ...mockTrabajo, tipoCliente: 'ayuntamiento', tftEstado: 'con_tft', facturaId: 'missing' },
+    ], [], 'con_tft_sin_pago', [{
+      ...mockFactura, trabajoId: mockTrabajo.id, clienteId: mockTrabajo.clienteId,
+      notas: estado === 'cancelada' ? 'CANCELADA' : '',
+      pagos: estado === 'pagada'
+        ? [{ id: 'p', fecha: '2026-11-30', monto: mockFactura.total, metodoPago: 'Transferencia' }]
+        : [],
+    }])).rejects.toThrow('No se encontró una factura vinculada');
+  });
 });

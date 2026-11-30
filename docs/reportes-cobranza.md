@@ -22,6 +22,12 @@
 - Casos: factura pagada, parcial, pendiente, cancelada, cero; trabajo no facturado; varias facturas/TFT compartidas; pago en trabajo que no debe liquidar factura; sobrepago; totales pantalla/PDF; selector a 375/768/1280 px. Descarga y análisis de ambos PDF reales y render de todas sus páginas.
 - Fixture: **Solo facturas $230**; reporte general/TFT **$310** (incluye $80 del trabajo no facturado). No son saldos de clientes reales.
 
+## Reparaciones prescritas durante revisión
+
+- La referencia explícita `Trabajo.facturaId` debe existir independientemente de las facturas históricas encontradas por `trabajoId`. Una historia pagada, cancelada o pendiente no oculta un documento explícito ausente: se bloquea el reporte con aviso español. Regresiones del selector y del PDF reproducen los tres casos.
+- `ErrorReporteCobranza` identifica exclusivamente mensajes de validación seguros; excepciones técnicas de importación/descarga se registran para diagnóstico y muestran instrucciones españolas sin detalles internos. Pruebas de componente y E2E fuerzan el fallo y verifican reintento sin recargar.
+- Suite completa tras estas reparaciones: 500 pruebas, helper 100% líneas/statements/funciones y 98.46% ramas; build/typecheck pasan y lint no presenta errores.
+
 ## Fuentes primarias de implementación
 
 - React: https://react.dev/learn/choosing-the-state-structure — selección derivada, sin duplicar datos en estado.

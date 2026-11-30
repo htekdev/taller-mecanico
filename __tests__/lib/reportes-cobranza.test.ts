@@ -86,6 +86,14 @@ describe('reportes de cobranza — asignaciones reales, sin escrituras', () => {
     expect(() => seleccionarReporteAyuntamiento([trabajo('t', { facturaId: 'f' })], [factura('f', 'otro')], 'todos')).toThrow('inconsistentes');
   });
 
+  it.each(['pendiente', 'pagada', 'cancelada'])('bloquea factura explícita faltante aunque exista historia %s', estado => {
+    const historica = factura('anterior', 't', estado === 'pagada' ? 100 : 0,
+      estado === 'cancelada' ? { notas: 'CANCELADA' } : {});
+    expect(() => seleccionarReporteAyuntamiento(
+      [trabajo('t', { facturaId: 'actual-ausente' })], [historica], 'con_tft_sin_pago',
+    )).toThrow('No se encontró una factura vinculada');
+  });
+
   it('redondea a centavos, sin deuda fantasma por coma flotante', () => {
     const f = factura('f', 't', 0.3, { total: 0.1 + 0.2 });
     expect(seleccionarReporteSaldo([f], [], 'facturas').totalPendiente).toBe(0);

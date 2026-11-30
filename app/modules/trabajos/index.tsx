@@ -13,7 +13,7 @@ import { isCompatible as isCompatibleUtil } from './utils/compatibilidad';
 import { DEPTOS_KEY, DEFAULT_DEPTOS } from '@/app/lib/departamentos-constants';
 import { generarComprobantePago } from '@/app/lib/pdf-comprobante';
 import { readDraft, writeDraft, clearDraft } from '@/app/lib/form-draft';
-import { seleccionarReporteAyuntamiento, type FiltroAyuntamiento } from '@/app/lib/reportes-cobranza';
+import { ErrorReporteCobranza, seleccionarReporteAyuntamiento, type FiltroAyuntamiento } from '@/app/lib/reportes-cobranza';
 
 // Draft key for new-trabajo form state (no tallerId prop available — device-scoped is fine for single-tenant)
 const TRABAJO_DRAFT_KEY = 'taller_draft_trabajo_v1';
@@ -1578,7 +1578,9 @@ export function VistaTrabajo({
                       setErrorReporte(null);
                       try { await generarPDFAyuntamiento(trabajos, vehiculos, filtro, facturas); }
                       catch (error) {
-                        setErrorReporte(error instanceof Error ? error.message : 'No se pudo generar el reporte. Intenta de nuevo.');
+                        console.error('[trabajos] generarPDFAyuntamiento:', error);
+                        setErrorReporte(error instanceof ErrorReporteCobranza ? error.message
+                          : 'No se pudo generar el reporte. Verifica tu conexión, actualiza la página e intenta de nuevo.');
                       }
                       finally { setGenerandoReporte(false); }
                     }}

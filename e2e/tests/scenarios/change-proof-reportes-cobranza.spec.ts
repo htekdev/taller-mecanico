@@ -134,7 +134,25 @@ test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculado
   await page.locator('nav button').filter({ hasText: 'Trabajos' }).click();
   await page.getByRole('button', { name: /Ayuntamiento/ }).click();
   await showPhaseLabel(page, 'Ayuntamiento: TFT respeta el pago de cada factura, sin doble conteo');
+  await page.evaluate(() => {
+    const original = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      if (blob instanceof Blob && blob.type === 'application/pdf') {
+        URL.createObjectURL = original;
+        throw new Error('Failed to fetch dynamically imported module');
+      }
+      return original.call(URL, blob);
+    };
+  });
+  const tftButton = page.getByRole('button', { name: /Con TFT sin pago/ });
+  await tftButton.click();
+  const exportError = page.getByRole('alert');
+  await expect(exportError).toHaveText('No se pudo generar el reporte. Verifica tu conexión, actualiza la página e intenta de nuevo.');
+  await expect(exportError).not.toContainText('Failed to fetch');
+  await expect(tftButton).toBeEnabled();
+  await showPhaseLabel(page, 'Fallo simulado: aviso en español y reintento sin recargar');
   const ayuntamientoPDF = await inspectDownload('ayuntamiento-tft-pendiente', page.getByRole('button', { name: /Con TFT sin pago/ }));
+  await expect(exportError).toHaveCount(0);
   const compacto = ayuntamientoPDF.replace(/\s+/g, '');
   for (const folio of ['FAC-PARCIAL', 'FAC-PENDIENTE', 'FAC-MULTI-PENDIENTE']) expect(compacto).toContain(folio);
   expect(compacto).not.toContain('FAC-LIQUIDADA');
