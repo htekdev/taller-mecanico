@@ -146,7 +146,7 @@ test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculado
   });
   const tftButton = page.getByRole('button', { name: /Con TFT sin pago/ });
   await tftButton.click();
-  const exportError = page.getByRole('alert');
+  const exportError = page.locator('p[role="alert"]');
   await expect(exportError).toHaveText('No se pudo generar el reporte. Verifica tu conexión, actualiza la página e intenta de nuevo.');
   await expect(exportError).not.toContainText('Failed to fetch');
   await expect(tftButton).toBeEnabled();
