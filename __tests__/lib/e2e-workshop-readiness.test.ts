@@ -73,4 +73,15 @@ describe('E2E workshop prerequisites must fail closed', () => {
       .rejects.toThrow('Navigation unavailable');
     expect(page.reload).not.toHaveBeenCalled();
   });
+
+  it('accepts completed auto-selection during setup without attempting to create another workshop', async () => {
+    const page = readinessPage(true);
+    // The setup heading was visible at entry, but auth has since selected the
+    // existing workshop. A transient create form is not an empty-account signal.
+    page.getByRole = () => ({
+      ...readinessPage(true).getByRole(),
+      isVisible: async () => true,
+    });
+    await expect(new LoginPage(page as unknown as Page).waitForDashboardReady()).resolves.toBeUndefined();
+  });
 });

@@ -18,7 +18,7 @@
 
 - `npm run test:coverage`: regresiones de selección + componente, impresión y PDF; umbral dedicado 80/75/80/80 para el nuevo helper, sin rebajar umbrales existentes. Reportes JSON/HTML/lcov.
 - `npx tsc --noEmit`, `npm run lint`, `npm run build`.
-- `BASE_URL=<preview> npx playwright test --config=e2e/reportes.playwright.config.ts`: una prueba estructurada con auth/REST interceptados y datos sintéticos, bloqueo de escrituras REST. Sin cuentas reales, aprovisionamiento ni limpieza de producción.
+- `BASE_URL=<preview> npx playwright test --config=e2e/reportes.playwright.config.ts`: siete pruebas estructuradas (reporte y dos buscadores) con auth/REST interceptados y datos sintéticos, bloqueo de escrituras REST. Sin cuentas reales, aprovisionamiento ni limpieza de producción.
 - Casos: factura pagada, parcial, pendiente, cancelada, cero; trabajo no facturado; varias facturas/TFT compartidas; pago en trabajo que no debe liquidar factura; sobrepago; totales pantalla/PDF; selector a 375/768/1280 px. Descarga y análisis de ambos PDF reales y render de todas sus páginas.
 - Fixture: **Solo facturas $230**; reporte general/TFT **$310** (incluye $80 del trabajo no facturado). No son saldos de clientes reales.
 
@@ -44,3 +44,13 @@ No se cambia el flujo de registro/asignación de pagos ni el contrato de autoriz
 - Dos regresiones unitarias reprodujeron el defecto anterior: ambas promesas resolvían sin error cuando debían fallar. Ahora pasan. La prueba sintética existente incluye dos talleres, verifica que se muestra y abandona la selección, comprueba el identificador elegido y sigue validando ambos PDF y el reintento de descarga. Todas las peticiones están interceptadas y se bloquean escrituras REST.
 - Validación local: **502/502** pruebas, typecheck y lint explícito de los helpers pasan; E2E sintético **1/1**, 13 s, contra el preview anterior (el producto no cambió). La validación del nuevo HEAD y CI completo son gates independientes.
 - Fuentes primarias: https://playwright.dev/docs/locators#matching-one-of-the-two-alternative-locators y https://playwright.dev/docs/api/class-locator#locator-is-visible — espera explícita de alternativas; `isVisible` no espera aunque reciba `timeout`.
+
+### Segunda ejecución completa: causa concreta y reparación mínima
+
+- CI `46500143094`, HEAD `59dafe39`: 232 aprobadas (incluye un reintento exitoso), 19 fallidas, 18 omitidas. Los logs y capturas distinguen dos prerrequisitos defectuosos, no una caída demostrada de Supabase.
+- Catorce fallos encontraron el formulario **Crear Taller** transitorio antes de que terminara la carga asíncrona de membresías. El helper intentaba crear y el botón desaparecía al llegar los talleres existentes. Ahora espera exclusivamente tarjeta existente o dashboard ya autoseleccionado; nunca aprovisiona talleres.
+- Otras cinco pruebas de buscadores suponían inventario/proveedores preexistentes. Las capturas mostraban un taller vacío y **Registra un proveedor primero**. Ambas especificaciones ahora usan una fixture aislada con dos refacciones, dos categorías y un proveedor; conservan los flujos reales de búsqueda/agregar/cerrar. Aserciones obligatorias de existencias/expansión impiden que esas ramas se omitan silenciosamente.
+- Nueva regresión unitaria reproduce la autoselección completada durante setup (falló antes de la reparación). La prueba del reporte retiene explícitamente la respuesta de membresías hasta observar el formulario transitorio y después verifica selección, ambos PDF y cero escrituras.
+- Validación: **503/503** pruebas, cobertura global 76.13% líneas/statements, 78.75% ramas y 89.62% funciones; helper del reporte 100/98.46/100/100. Typecheck y lint explícito sin errores. Las siete pruebas sintéticas pasan sin skips (44.1 s) contra el preview `59dafe39`; deben repetirse contra el nuevo HEAD y no sustituyen CI completo.
+- Sin cambios a auth de producción, endpoints de aprovisionamiento/limpieza, esquema, pagos ni reglas funcionales aprobadas por Sofia. Sin aumentar tiempos/reintentos ni cancelar verificaciones.
+- Fuentes primarias verificadas: https://playwright.dev/docs/mock y https://playwright.dev/docs/test-fixtures — interceptar antes de navegar y fixture aislada por prueba.

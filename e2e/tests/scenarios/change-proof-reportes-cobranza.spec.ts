@@ -34,6 +34,8 @@ test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculado
     invoice('cancelada', 'cancelada', 0, { notas: 'CANCELADA' }), invoice('cero', 'cero', 0, { total: 0 }),
   ];
   const writes: string[] = [];
+  let releaseMemberships!: () => void;
+  const membershipsAllowed = new Promise<void>(resolve => { releaseMemberships = resolve; });
   await page.route('**/auth/v1/**', route => route.fulfill({ json: route.request().url().includes('/user') ? user : {
     access_token: jwt, refresh_token: 'synthetic-refresh', token_type: 'bearer', expires_in: 3600, user,
   } }));
@@ -46,6 +48,7 @@ test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculado
       writes.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
       return route.abort();
     }
+    if (table === 'taller_members') await membershipsAllowed;
     const rows: Record<string, unknown[]> = {
       taller_members: [
         { role: 'owner', talleres: shop },
@@ -62,7 +65,12 @@ test('change-proof-reportes-cobranza — solo facturas y TFT con pagos vinculado
   await page.locator('input[type=password]').fill('synthetic-demo-only');
   await page.locator('button[type=submit]').click();
   await expect(page.getByRole('heading', { name: 'Selecciona tu Taller', exact: true })).toBeVisible();
-  await new LoginPage(page).waitForDashboardReady();
+  // Reproduce CI: invite checking finishes before memberships load. An empty
+  // list displays the create form transiently, without authorizing creation.
+  await expect(page.getByPlaceholder('Ej. Taller Mecánico González')).toBeVisible();
+  const dashboardReady = new LoginPage(page).waitForDashboardReady();
+  releaseMemberships();
+  await dashboardReady;
   await expect(page.getByRole('heading', { name: 'Selecciona tu Taller', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('taller_id'))).toMatch(/^00000000-0000-4000-8000-00000000000[13]$/);
   await new DashboardPage(page).navigateToModule('cuentas');

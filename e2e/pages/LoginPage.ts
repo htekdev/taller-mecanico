@@ -83,22 +83,19 @@ export class LoginPage extends BasePage {
     await this.page.locator('nav').waitFor({ state: 'visible', timeout: 45_000 });
   }
 
-  /** Handle the /setup page — create a taller or select existing one. */
+  /** Select a provisioned workshop; a transient empty list never authorizes creation. */
   private async handleSetupPage() {
     // Match actual existing-workshop cards, not the create/submit buttons.
     const tallerButton = this.page.locator('button.w-full').filter({
       has: this.page.locator('div.font-semibold'),
     }).first();
-    const nombreInput = this.page.locator('form input[type="text"]').first();
-    await tallerButton.or(nombreInput).first().waitFor({ state: 'visible', timeout: 30_000 });
+    const ready = this.page.locator('[data-testid="app-content-loaded"]');
+    // Memberships load independently of /setup's invite check. Its create form
+    // can appear before cards arrive, or auto-selection can finish meanwhile.
+    await tallerButton.or(ready).first().waitFor({ state: 'visible', timeout: 30_000 });
     if (await tallerButton.isVisible()) {
       await tallerButton.click();
-      return;
     }
-
-    // Preserve the existing test-only empty-account setup flow.
-    await nombreInput.fill('Taller E2E Test');
-    await this.page.getByRole('button', { name: /^Crear Taller$/i }).click();
   }
 
   /** Switch to registration mode. */

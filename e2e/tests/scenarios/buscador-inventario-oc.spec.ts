@@ -1,4 +1,4 @@
-import { test, expect } from '../../fixtures';
+import { test, expect } from '../../fixtures/inventory-picker';
 import { showPhaseLabel } from '../visual-assert';
 
 /**
@@ -71,6 +71,7 @@ test.describe('BuscadorInventarioOC — inventory picker for purchase orders', (
     await showPhaseLabel(page, '🏷️ Phase 5: Category filter pills');
     const todasPill = modal.getByRole('button', { name: 'Todas' });
     const hasCategoryPills = await todasPill.isVisible().catch(() => false);
+    expect(hasCategoryPills, 'The isolated fixture includes two categories').toBe(true);
     if (hasCategoryPills) {
       await expect(todasPill).toBeVisible();
       // Category pills must be at least 44px tall (touch target requirement)
@@ -84,6 +85,7 @@ test.describe('BuscadorInventarioOC — inventory picker for purchase orders', (
     await showPhaseLabel(page, '➕ Phase 6: Expand card and add item');
     const allCards = modal.locator('.border.rounded-xl').filter({ hasText: /\$/ });
     const cardCount = await allCards.count();
+    expect(cardCount, 'Both fixture parts must be available; never skip the add flow').toBe(2);
 
     if (cardCount > 0) {
       const firstCard = allCards.first();
@@ -97,6 +99,7 @@ test.describe('BuscadorInventarioOC — inventory picker for purchase orders', (
       const agregarBtn    = firstCard.getByRole('button', { name: /agregar a la orden/i });
 
       const expandedVisible = await cantidadInput.isVisible({ timeout: 3_000 }).catch(() => false);
+      expect(expandedVisible, 'The fixture part must expand').toBe(true);
       if (expandedVisible) {
         // Labels must have htmlFor associations (accessibility)
         const cantLabel = firstCard.locator('label').filter({ hasText: /cant/i }).first();
